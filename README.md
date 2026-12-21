@@ -14,8 +14,12 @@ A Streamlit research-led cooking companion that helps users investigate everyday
 Deploy this repository with `app.py` as the main file. Add the following under App → Settings → Secrets:
 
 ```toml
-GEMINI_API_KEY = "your Gemini API key"
-GEMINI_MODEL = "gemini-2.5-flash"
+OPENAI_API_KEY = "your OpenAI API key"
+OPENAI_MODEL = "gpt-5.5"
+
+# Optional Gemini fallback
+# GEMINI_API_KEY = "your Gemini API key"
+# GEMINI_MODEL = "gemini-2.5-flash"
 ```
 
 ## Research integrity

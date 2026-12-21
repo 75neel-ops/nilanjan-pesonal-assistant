@@ -1,0 +1,324 @@
+import os
+import json
+import re
+from datetime import date
+from typing import Any
+
+import requests
+import streamlit as st
+from google import genai
+from google.genai import types
+
+APP_NAME = "Traditional Kitchen Intelligence"
+APP_SUBTITLE = "Ancient Food Wisdom Meets Modern Nutrition"
+TIMEOUT = 18
+HEADERS = {"User-Agent": "TraditionalKitchenIntelligence/0.1 (educational research app)"}
+
+st.set_page_config(page_title=APP_NAME, page_icon="🌿", layout="wide")
+
+st.markdown("""
+<style>
+:root { color-scheme: light; }
+.block-container { max-width: 1180px; padding-top: 2rem; padding-bottom: 4rem; }
+.hero { padding: 2rem 2.2rem; border-radius: 22px; background: linear-gradient(125deg,#183f35,#376b50); color: white; margin-bottom: 1.2rem; }
+.hero h1 { color: white; font-size: clamp(2rem,4vw,3rem); margin: 0; }
+.hero p { color: #e2f0e6; font-size: 1.05rem; margin-bottom: 0; }
+.kicker { letter-spacing: .13em; font-size: .72rem; font-weight: 700; color: #d4e9d8; }
+.section-note { color: #64756a; font-size: .92rem; }
+div[data-testid="stMetric"] { background: #f2f7f2; padding: 12px; border-radius: 12px; }
+</style>
+""", unsafe_allow_html=True)
+
+SYSTEMS = [
+    "Ayurveda",
+    "Unani",
+    "Siddha",
+    "Traditional Chinese dietary therapy",
+    "Tibetan traditional dietary knowledge",
+    "Historical Greek / Hippocratic dietary ideas",
+    "Persian traditional food and dietary knowledge",
+    "Traditional Mediterranean food pattern",
+]
+DEPTHS = ["Quick practical review", "Detailed research report", "Deep historical and comparative research"]
+
+def secret(name: str) -> str:
+    try:
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:
+        return os.getenv(name, "").strip()
+
+def safe_get(url: str, params: dict | None = None) -> Any:
+    try:
+        response = requests.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
+        response.raise_for_status()
+        return response.json()
+    except Exception:
+        return {}
+
+def search_openalex(query: str, limit: int = 6) -> list[dict]:
+    data = safe_get("https://api.openalex.org/works", {
+        "search": query, "per-page": limit,
+        "select": "id,display_name,publication_year,doi,authorships,primary_location,type"
+    })
+    results = []
+    for item in data.get("results", []):
+        authors = [a.get("author", {}).get("display_name", "") for a in item.get("authorships", [])[:4]]
+        loc = item.get("primary_location") or {}
+        source = loc.get("source") or {}
+        results.append({
+            "title": item.get("display_name") or "Untitled work",
+            "year": item.get("publication_year"),
+            "authors": ", ".join(x for x in authors if x),
+            "journal": source.get("display_name", ""),
+            "url": item.get("doi") or item.get("id", ""),
+            "kind": "Scholarly work",
+        })
+    return results
+
+def search_crossref(query: str, limit: int = 5) -> list[dict]:
+    data = safe_get("https://api.crossref.org/works", {"query": query, "rows": limit})
+    results = []
+    for item in data.get("message", {}).get("items", []):
+        title = (item.get("title") or [""])[0]
+        if not title:
+            continue
+        authors = []
+        for a in item.get("author", [])[:4]:
+            authors.append(" ".join(x for x in [a.get("given", ""), a.get("family", "")] if x))
+        doi = item.get("DOI", "")
+        results.append({
+            "title": title,
+            "year": (item.get("published-print") or item.get("published-online") or {}).get("date-parts", [[None]])[0][0],
+            "authors": ", ".join(authors),
+            "journal": (item.get("container-title") or [""])[0],
+            "url": f"https://doi.org/{doi}" if doi else item.get("URL", ""),
+            "kind": "Publication metadata",
+        })
+    return results
+
+def search_books(query: str, limit: int = 5) -> list[dict]:
+    data = safe_get("https://www.googleapis.com/books/v1/volumes", {"q": query, "maxResults": limit})
+    results = []
+    for item in data.get("items", []):
+        info = item.get("volumeInfo", {})
+        results.append({
+            "title": info.get("title", "Untitled book"),
+            "year": (info.get("publishedDate") or "")[:4],
+            "authors": ", ".join(info.get("authors", [])),
+            "journal": info.get("publisher", ""),
+            "url": info.get("infoLink", ""),
+            "kind": "Book catalogue record",
+        })
+    return results
+
+def search_archive(query: str, limit: int = 5) -> list[dict]:
+    data = safe_get("https://archive.org/advancedsearch.php", {
+        "q": f'({query}) AND mediatype:(texts)',
+        "fl[]": ["identifier", "title", "creator", "year"],
+        "rows": limit, "page": 1, "output": "json",
+    })
+    results = []
+    for item in data.get("response", {}).get("docs", []):
+        ident = item.get("identifier", "")
+        results.append({
+            "title": item.get("title", "Untitled digitised item"),
+            "year": item.get("year", ""),
+            "authors": item.get("creator", ""),
+            "journal": "Internet Archive catalogue",
+            "url": f"https://archive.org/details/{ident}" if ident else "",
+            "kind": "Digitised archive catalogue record",
+        })
+    return results
+
+def discover_sources(query: str) -> list[dict]:
+    gathered = []
+    for fn in (search_openalex, search_crossref, search_books, search_archive):
+        gathered.extend(fn(query))
+    unique = {}
+    for item in gathered:
+        key = re.sub(r"\W+", "", item.get("title", "").lower())
+        if key and key not in unique:
+            unique[key] = item
+    return list(unique.values())[:20]
+
+def make_prompt(data: dict, sources: list[dict]) -> str:
+    return f"""
+You are the research and culinary reasoning assistant for {APP_NAME}.
+Prepare a substantial, carefully structured report from the user's recipe details and the discovery records below.
+Do not invent historical facts, citations, manuscript quotations, dates, origins, medical effects, or source contents.
+Search records are discovery metadata, not proof that you have read the full publication. Explicitly say when a historical claim needs verification from the original text.
+Separate:
+A. documented culinary history and cautious historical interpretation;
+B. traditional concepts and claims attributed to the named systems;
+C. modern nutrition evidence and its limitations;
+D. practical cooking advice.
+Never diagnose, prescribe treatment, promise disease prevention/cure, or tell users to stop medical care.
+Do not assume one tradition agrees with another. Do not label a food simply healthy/unhealthy.
+For each suggested alteration, state the ingredient/method change, approximate quantity or method where possible, culinary impact, traditional rationale, and what modern evidence can or cannot say.
+Mention uncertainty and safety issues, including allergies, foodborne safety, and possible herb/medicine interactions where relevant.
+If user quantities are missing, state that nutritional calculations are not reliable and ask for weights in a later refinement.
+Avoid repetitive filler. Use detailed connected prose, useful tables, and clear headings. Respond in the user's selected report language.
+
+USER RECIPE AND PREFERENCES:
+{json.dumps(data, ensure_ascii=False, indent=2)}
+
+DISCOVERY RECORDS (metadata only; not full-text evidence):
+{json.dumps(sources, ensure_ascii=False, indent=2)}
+
+REPORT STRUCTURE:
+1. Executive overview and what can realistically be transformed
+2. Original recipe: ingredient and method assessment
+3. Historical background of the dish (documented vs uncertain)
+4. Ingredient histories and traditional uses across selected systems
+5. Comparable traditional foods from other regions, with similarities and differences
+6. Transformation options: conservative, balanced, and tradition-led
+7. Detailed adapted recipe with quantities and method
+8. Traditional wellness interpretation (clearly labelled as traditional belief)
+9. Modern nutrition perspective (no unsupported health promises)
+10. Safety, suitability and practical cautions
+11. Source guide: what each discovery record may help investigate; do not claim to have read it
+12. Further research questions and evidence gaps
+"""
+
+def generate_report(data: dict, sources: list[dict], api_key: str, model: str) -> str:
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=model,
+        contents=make_prompt(data, sources),
+        config=types.GenerateContentConfig(temperature=0.35),
+    )
+    return response.text or "The model returned an empty report. Please try again."
+
+with st.sidebar:
+    st.markdown("## 🌿 Kitchen Intelligence")
+    st.caption("A research-led companion for everyday cooking.")
+    page = st.radio("Workspace", [
+        "Recipe Transformation",
+        "Food & Ingredient Research",
+        "About this project",
+    ])
+    st.divider()
+    st.markdown("**Research principles**")
+    st.caption("Traditional knowledge is presented as traditional knowledge. Modern evidence is assessed separately. No cure claims.")
+
+st.markdown(f"""
+<div class="hero">
+  <div class="kicker">TRADITIONAL FOOD • HISTORY • WELLNESS • EVIDENCE</div>
+  <h1>🌿 {APP_NAME}</h1>
+  <p>{APP_SUBTITLE}</p>
+</div>
+""", unsafe_allow_html=True)
+
+if page == "Recipe Transformation":
+    st.header("Transform a recipe you already cook")
+    st.markdown('<p class="section-note">Enter your actual ingredients and cooking method. The app will investigate traditional interpretations and suggest practical adaptations without pretending that every traditional claim is scientifically proven.</p>', unsafe_allow_html=True)
+    with st.form("recipe_form"):
+        c1, c2 = st.columns(2)
+        with c1:
+            dish = st.text_input("Dish name", placeholder="e.g. Shami Kebab")
+            cuisine = st.text_input("Cuisine / family style", placeholder="e.g. Bengali, Awadhi, home-style")
+            ingredients = st.text_area("Ingredients and quantities", height=190, placeholder="500 g minced mutton\n100 g chana dal\n1 medium onion\n1 tbsp ginger-garlic paste\n...")
+        with c2:
+            method = st.text_area("How you cooked it", height=190, placeholder="Describe preparation, cooking time, oil quantity, frying / baking / grilling...")
+            serving = st.text_input("Servings", placeholder="e.g. 4")
+            goals = st.text_area("Preferences or practical goals (optional)", placeholder="Keep the original taste; reduce oil; easier digestion; vegetarian alternative...")
+        traditions = st.multiselect("Traditional systems to compare", SYSTEMS, default=["Ayurveda", "Unani", "Traditional Chinese dietary therapy"])
+        depth = st.selectbox("Research depth", DEPTHS, index=1)
+        language = st.selectbox("Report language", ["English", "বাংলা (Bengali)"])
+        submitted = st.form_submit_button("Research and transform my recipe", type="primary", use_container_width=True)
+
+    if submitted:
+        if not dish.strip() or not ingredients.strip():
+            st.error("Please enter at least the dish name and ingredients.")
+        else:
+            api_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
+            if not api_key:
+                st.error("AI key not configured. Add GEMINI_API_KEY to Streamlit Secrets before generating a report.")
+                st.info('In Streamlit: open your app dashboard → Settings → Secrets, then add:\n\nGEMINI_API_KEY = "your_key_here"')
+            else:
+                model = secret("GEMINI_MODEL") or "gemini-2.5-flash"
+                data = {
+                    "dish": dish, "cuisine": cuisine, "ingredients": ingredients,
+                    "method": method, "servings": serving, "goals": goals,
+                    "traditions": traditions, "depth": depth, "language": language,
+                    "date": str(date.today()),
+                }
+                query = f"{dish} food history traditional recipe ingredients {', '.join(traditions)}"
+                with st.spinner("Discovering scholarly, book and archival records..."):
+                    sources = discover_sources(query)
+                with st.spinner("Preparing your historical, comparative and culinary report..."):
+                    try:
+                        report = generate_report(data, sources, api_key, model)
+                        st.session_state["last_report"] = report
+                        st.session_state["last_sources"] = sources
+                        st.session_state["last_dish"] = dish
+                    except Exception as exc:
+                        st.error(f"Report generation failed: {exc}")
+                        st.stop()
+
+    if st.session_state.get("last_report"):
+        st.divider()
+        st.subheader(f"Research report: {st.session_state.get('last_dish','Your recipe')}")
+        st.warning("Research integrity note: source discovery records are not the same as verified full-text reading. Confirm historical details against the linked original sources.")
+        st.markdown(st.session_state["last_report"])
+        st.download_button("Download report (.md)", st.session_state["last_report"], file_name="traditional-kitchen-research.md", mime="text/markdown")
+        with st.expander("Discovered source records"):
+            for item in st.session_state.get("last_sources", []):
+                st.markdown(f"**{item['title']}** ({item.get('year') or 'date not listed'})  \n{item.get('authors','')} · {item.get('journal','')} · {item.get('kind','')}")
+                if item.get("url"):
+                    st.markdown(f"[Open record]({item['url']})")
+                st.divider()
+
+elif page == "Food & Ingredient Research":
+    st.header("Food and ingredient research")
+    st.markdown("Investigate the history and traditional uses of an ingredient or dish. Results are discovery leads; the report must distinguish catalogue metadata from verified textual evidence.")
+    with st.form("ingredient_form"):
+        subject = st.text_input("Ingredient or food", placeholder="e.g. ginger, black pepper, chana dal, shami kebab")
+        context = st.text_area("What would you like to investigate?", placeholder="Historical origins, trade routes, traditional uses, similar foods, regional variations...")
+        selected = st.multiselect("Traditions", SYSTEMS, default=SYSTEMS[:4])
+        lang = st.selectbox("Report language", ["English", "বাংলা (Bengali)"], key="research_language")
+        go = st.form_submit_button("Find research records", type="primary")
+    if go:
+        if not subject.strip():
+            st.error("Enter an ingredient or food name.")
+        else:
+            query = f"{subject} {context} history traditional food diet {' '.join(selected)}"
+            with st.spinner("Searching scholarly and book catalogues..."):
+                results = discover_sources(query)
+            st.session_state["ingredient_sources"] = results
+            st.session_state["ingredient_subject"] = subject
+            st.session_state["ingredient_context"] = context
+            st.session_state["ingredient_traditions"] = selected
+            st.session_state["ingredient_language"] = lang
+    if "ingredient_sources" in st.session_state:
+        st.subheader(f"Discovery records for {st.session_state['ingredient_subject']}")
+        if not st.session_state["ingredient_sources"]:
+            st.info("No records were returned. Try broader or alternate spelling.")
+        for item in st.session_state["ingredient_sources"]:
+            st.markdown(f"**{item['title']}**  \n{item.get('authors','')} · {item.get('year','')} · {item.get('journal','')}")
+            if item.get("url"):
+                st.markdown(f"[Open source record]({item['url']})")
+            st.caption(item.get("kind", "Discovery record"))
+            st.divider()
+        st.caption("This first version displays discovery records. It does not claim to have retrieved or read the full contents of these publications.")
+
+else:
+    st.header("About Traditional Kitchen Intelligence")
+    st.markdown("""
+**Purpose:** help people understand and adapt the food they already cook, while exploring culinary history and traditional dietary knowledge across cultures.
+
+**Planned knowledge areas**
+- Ayurveda, Unani, Siddha, Chinese and Tibetan dietary traditions.
+- Historical Greek, Persian and Mediterranean food traditions.
+- Regional Indian foodways, including Bengali and other home cuisines.
+- Dish genealogy, ingredient history, trade and cultural exchange.
+- Modern nutrition, food safety and evidence appraisal.
+
+**Research standards**
+- Historical facts must be distinguished from legends and later retellings.
+- Traditional classifications must be attributed to their own systems.
+- Similar dishes are not assumed to have identical origins or medicinal purposes.
+- Modern health claims require appropriate scientific evidence.
+- The app is educational and culinary, not a medical diagnosis or treatment service.
+""")
+    st.info("This is an early foundation. Full-text source retrieval, stronger historical source verification, nutrition calculations and richer comparative food databases are planned next.")

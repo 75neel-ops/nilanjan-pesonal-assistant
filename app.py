@@ -151,6 +151,11 @@ def discover_sources(query: str) -> list[dict]:
     return list(unique.values())[:16]
 
 def make_prompt(data: dict, sources: list[dict]) -> str:
+    selected_language = data.get("language", "English")
+    if "বাংলা" in selected_language or "Bengali" in selected_language:
+        language_rule = "MANDATORY LANGUAGE RULE: Write the entire response in natural, fluent Bengali (বাংলা), using Bengali script. All headings, explanations, tables, recipe steps, nutrition notes, cautions and follow-up outputs must be in Bengali. Keep only proper names, scientific names, standard abbreviations and source titles in their original language where appropriate. Do not switch to English merely because the follow-up task instruction is written in English."
+    else:
+        language_rule = "MANDATORY LANGUAGE RULE: Write the entire response in English."
     return f"""
 You are the research and culinary reasoning assistant for {APP_NAME}.
 Prepare a substantial, carefully structured report from the user's recipe details and the discovery records below.
@@ -191,6 +196,9 @@ REPORT STRUCTURE:
 11. Safety, suitability and when individual registered-dietitian advice is important
 12. Source guide: what each discovery record may help investigate; do not claim to have read it
 13. Further research questions and evidence gaps
+
+{language_rule}
+The user's selected report language is: {selected_language}
 """
 
 def generate_report(data: dict, sources: list[dict], provider: str, api_key: str, model: str) -> str:

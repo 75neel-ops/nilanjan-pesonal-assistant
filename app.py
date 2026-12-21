@@ -156,7 +156,7 @@ Never diagnose, prescribe treatment, promise disease prevention/cure, or tell us
 Do not assume one tradition agrees with another. Do not label a food simply healthy/unhealthy.
 For each suggested alteration, state the ingredient/method change, approximate quantity or method where possible, culinary impact, traditional rationale, and what modern evidence can or cannot say.
 Mention uncertainty and safety issues, including allergies, foodborne safety, and possible herb/medicine interactions where relevant.
-If user quantities are missing, state that nutritional calculations are not reliable and ask for weights in a later refinement.
+If ingredients are missing, begin with the dish name and cuisine, explain that ingredient-level analysis is provisional, and list typical ingredients only as possibilities that vary by region and household. Do not present assumed ingredients as the user's actual recipe. Invite the user to add ingredients for a more precise second analysis. If quantities are missing, state that nutritional calculations are not reliable and ask for weights in a later refinement.
 Avoid repetitive filler. Use detailed connected prose, useful tables, and clear headings. Respond in the user's selected report language.
 
 USER RECIPE AND PREFERENCES:
@@ -211,13 +211,13 @@ st.markdown(f"""
 
 if page == "Recipe Transformation":
     st.header("Transform a recipe you already cook")
-    st.markdown('<p class="section-note">Enter your actual ingredients and cooking method. The app will investigate traditional interpretations and suggest practical adaptations without pretending that every traditional claim is scientifically proven.</p>', unsafe_allow_html=True)
+    st.markdown('<p class="section-note">Enter just the dish name to begin, or add ingredients and cooking method for a more precise analysis. The app will investigate traditional interpretations and suggest practical adaptations without pretending that every traditional claim is scientifically proven.</p>', unsafe_allow_html=True)
     with st.form("recipe_form"):
         c1, c2 = st.columns(2)
         with c1:
             dish = st.text_input("Dish name", placeholder="e.g. Shami Kebab")
             cuisine = st.text_input("Cuisine / family style", placeholder="e.g. Bengali, Awadhi, home-style")
-            ingredients = st.text_area("Ingredients and quantities", height=190, placeholder="500 g minced mutton\n100 g chana dal\n1 medium onion\n1 tbsp ginger-garlic paste\n...")
+            ingredients = st.text_area("Ingredients and quantities (optional)", height=190, placeholder="Add ingredients and quantities if you know them. You can leave this blank and let the app begin with the dish name.")
         with c2:
             method = st.text_area("How you cooked it", height=190, placeholder="Describe preparation, cooking time, oil quantity, frying / baking / grilling...")
             serving = st.text_input("Servings", placeholder="e.g. 4")
@@ -228,8 +228,8 @@ if page == "Recipe Transformation":
         submitted = st.form_submit_button("Research and transform my recipe", type="primary", use_container_width=True)
 
     if submitted:
-        if not dish.strip() or not ingredients.strip():
-            st.error("Please enter at least the dish name and ingredients.")
+        if not dish.strip():
+            st.error("Please enter the dish name. Ingredients are optional.")
         else:
             api_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
             if not api_key:

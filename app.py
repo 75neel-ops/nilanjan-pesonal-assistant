@@ -160,10 +160,13 @@ Separate:
 A. documented culinary history and cautious historical interpretation;
 B. traditional concepts and claims attributed to the named systems;
 C. modern nutrition evidence and its limitations;
-D. practical cooking advice.
+D. practical cooking advice;
+E. modern, evidence-informed dietitian-style guidance.
 Never diagnose, prescribe treatment, promise disease prevention/cure, or tell users to stop medical care.
+The dietitian-style section is general educational nutrition guidance, not a personalised clinical diet prescription. Do not claim to be a registered dietitian. Do not infer the user's health conditions, body weight, calorie needs or nutrient deficiencies.
 Do not assume one tradition agrees with another. Do not label a food simply healthy/unhealthy.
 For each suggested alteration, state the ingredient/method change, approximate quantity or method where possible, culinary impact, traditional rationale, and what modern evidence can or cannot say.
+For modern dietitian-style guidance, assess portion balance, protein, fibre, vegetables, whole grains or legumes where relevant, cooking fats, sodium, added sugars if relevant, and cooking method. Offer realistic ingredient swaps that preserve the dish's identity. Give portion guidance only as a cautious general range and explain that needs vary by person. If exact ingredient quantities are missing, do not invent calories or macros; identify what information would be needed for a reliable estimate. Include a brief "when to seek individual dietitian advice" note for diabetes, kidney disease, cardiovascular disease, pregnancy, food allergies, eating disorders, or other clinical dietary needs. Avoid restrictive or moralising language.
 Mention uncertainty and safety issues, including allergies, foodborne safety, and possible herb/medicine interactions where relevant.
 If ingredients are missing, begin with the dish name and cuisine, explain that ingredient-level analysis is provisional, and list typical ingredients only as possibilities that vary by region and household. Do not present assumed ingredients as the user's actual recipe. Invite the user to add ingredients for a more precise second analysis. If quantities are missing, state that nutritional calculations are not reliable and ask for weights in a later refinement.
 Avoid repetitive filler. Use detailed connected prose, useful tables, and clear headings. Respond in the user's selected report language.
@@ -184,9 +187,10 @@ REPORT STRUCTURE:
 7. Detailed adapted recipe with quantities and method
 8. Traditional wellness interpretation (clearly labelled as traditional belief)
 9. Modern nutrition perspective (no unsupported health promises)
-10. Safety, suitability and practical cautions
-11. Source guide: what each discovery record may help investigate; do not claim to have read it
-12. Further research questions and evidence gaps
+10. Modern dietitian-style suggestions: portion balance, protein and fibre, vegetables, cooking fats, sodium, practical swaps, and realistic serving guidance
+11. Safety, suitability and when individual registered-dietitian advice is important
+12. Source guide: what each discovery record may help investigate; do not claim to have read it
+13. Further research questions and evidence gaps
 """
 
 def generate_report(data: dict, sources: list[dict], provider: str, api_key: str, model: str) -> str:
@@ -213,7 +217,7 @@ with st.sidebar:
     ])
     st.divider()
     st.markdown("**Research principles**")
-    st.caption("Traditional knowledge is presented as traditional knowledge. Modern evidence is assessed separately. No cure claims.")
+    st.caption("Traditional knowledge is presented as traditional knowledge. Modern evidence and general dietitian-style guidance are assessed separately. No cure claims.")
 
 st.markdown(f"""
 <div class="hero">

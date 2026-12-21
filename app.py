@@ -249,26 +249,27 @@ if page == "Recipe Transformation":
                 st.error("AI key not configured. Add OPENAI_API_KEY or GEMINI_API_KEY to Streamlit Secrets.")
                 st.info('Recommended OpenAI setup in Streamlit → App → Settings → Secrets:\n\nOPENAI_API_KEY = "your_openai_key_here"\nOPENAI_MODEL = "gpt-5.5"')
                 st.stop()
-                data = {
-                    "dish": dish, "cuisine": cuisine, "ingredients": ingredients,
-                    "method": method, "servings": serving, "goals": goals,
-                    "traditions": traditions, "depth": depth, "language": language,
-                    "date": str(date.today()),
-                }
-                query = f"{dish} food history traditional recipe ingredients {', '.join(traditions)}"
-                with st.spinner("Discovering scholarly, book and archival records..."):
-                    sources = discover_sources(query)
-                with st.spinner("Preparing your historical, comparative and culinary report..."):
-                    try:
-                        report = generate_report(data, sources, provider, api_key, model)
-                        st.session_state["last_report"] = report
-                        st.session_state["last_sources"] = sources
-                        st.session_state["last_dish"] = dish
-                        st.session_state["last_provider"] = provider
-                        st.session_state["last_model"] = model
-                    except Exception as exc:
-                        st.error(f"Report generation failed: {exc}")
-                        st.stop()
+
+            data = {
+                "dish": dish, "cuisine": cuisine, "ingredients": ingredients,
+                "method": method, "servings": serving, "goals": goals,
+                "traditions": traditions, "depth": depth, "language": language,
+                "date": str(date.today()),
+            }
+            query = f"{dish} food history traditional recipe ingredients {', '.join(traditions)}"
+            with st.spinner("Discovering scholarly, book and archival records..."):
+                sources = discover_sources(query)
+            with st.spinner(f"Preparing your report with {provider} ({model})..."):
+                try:
+                    report = generate_report(data, sources, provider, api_key, model)
+                    st.session_state["last_report"] = report
+                    st.session_state["last_sources"] = sources
+                    st.session_state["last_dish"] = dish
+                    st.session_state["last_provider"] = provider
+                    st.session_state["last_model"] = model
+                except Exception as exc:
+                    st.error(f"Report generation failed: {exc}")
+                    st.exception(exc)
 
     if st.session_state.get("last_report"):
         st.divider()

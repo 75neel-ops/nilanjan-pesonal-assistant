@@ -1,6 +1,7 @@
 import os
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from typing import Any
 
@@ -12,7 +13,7 @@ from openai import OpenAI
 
 APP_NAME = "Traditional Kitchen Intelligence"
 APP_SUBTITLE = "Ancient Food Wisdom Meets Modern Nutrition"
-TIMEOUT = 18
+TIMEOUT = 10
 HEADERS = {"User-Agent": "TraditionalKitchenIntelligence/0.1 (educational research app)"}
 
 st.set_page_config(page_title=APP_NAME, page_icon="🌿", layout="wide")
@@ -132,15 +133,22 @@ def search_archive(query: str, limit: int = 5) -> list[dict]:
     return results
 
 def discover_sources(query: str) -> list[dict]:
+    # Run independent catalogue searches concurrently to avoid four serial network waits.
     gathered = []
-    for fn in (search_openalex, search_crossref, search_books, search_archive):
-        gathered.extend(fn(query))
+    searchers = (search_openalex, search_crossref, search_books, search_archive)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(fn, query) for fn in searchers]
+        for future in as_completed(futures, timeout=12):
+            try:
+                gathered.extend(future.result())
+            except Exception:
+                continue
     unique = {}
     for item in gathered:
         key = re.sub(r"\W+", "", item.get("title", "").lower())
         if key and key not in unique:
             unique[key] = item
-    return list(unique.values())[:20]
+    return list(unique.values())[:16]
 
 def make_prompt(data: dict, sources: list[dict]) -> str:
     return f"""
@@ -241,13 +249,13 @@ if page == "Recipe Transformation":
             gemini_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
             if openai_key:
                 provider, api_key = "OpenAI", openai_key
-                model = secret("OPENAI_MODEL") or "gpt-5.5"
+                model = secret("OPENAI_MODEL") or "gpt-6-luna"
             elif gemini_key:
                 provider, api_key = "Gemini", gemini_key
                 model = secret("GEMINI_MODEL") or "gemini-2.5-flash"
             else:
                 st.error("AI key not configured. Add OPENAI_API_KEY or GEMINI_API_KEY to Streamlit Secrets.")
-                st.info('Recommended OpenAI setup in Streamlit → App → Settings → Secrets:\n\nOPENAI_API_KEY = "your_openai_key_here"\nOPENAI_MODEL = "gpt-5.5"')
+                st.info('Recommended OpenAI setup in Streamlit → App → Settings → Secrets:\n\nOPENAI_API_KEY = "your_openai_key_here"\nOPENAI_MODEL = "gpt-6-luna"')
                 st.stop()
 
             data = {
@@ -257,9 +265,9 @@ if page == "Recipe Transformation":
                 "date": str(date.today()),
             }
             query = f"{dish} food history traditional recipe ingredients {', '.join(traditions)}"
-            with st.spinner("Discovering scholarly, book and archival records..."):
+            with st.spinner("Quickly checking scholarly, book and archival catalogues..."):
                 sources = discover_sources(query)
-            with st.spinner(f"Preparing your report with {provider} ({model})..."):
+            with st.spinner(f"Preparing your report with the faster, lower-cost {provider} model ({model})..."):
                 try:
                     report = generate_report(data, sources, provider, api_key, model)
                     st.session_state["last_report"] = report

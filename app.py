@@ -279,6 +279,7 @@ if page == "Recipe Transformation":
                     st.session_state["last_dish"] = dish
                     st.session_state["last_provider"] = provider
                     st.session_state["last_model"] = model
+                    st.session_state["last_data"] = data
                 except Exception as exc:
                     st.error(f"Report generation failed: {exc}")
                     st.error("Please check that the selected model is enabled for your API account and try again. Technical detail: " + str(exc))
@@ -290,6 +291,40 @@ if page == "Recipe Transformation":
         st.warning("Research integrity note: source discovery records are not the same as verified full-text reading. Confirm historical details against the linked original sources.")
         st.markdown(st.session_state["last_report"])
         st.download_button("Download report (.md)", st.session_state["last_report"], file_name="traditional-kitchen-research.md", mime="text/markdown")
+
+        st.divider()
+        st.subheader("Continue with this recipe")
+        st.caption("These options reuse the recipe details and research records already collected, so you do not need to submit the full research again.")
+        followups = st.columns(3)
+        followup_options = [
+            ("recipe_card", "Create a recipe card", "Create a precise, easy-to-follow recipe card with ingredient quantities, servings, preparation, cooking steps, timing, substitutions and storage notes. Do not invent quantities where the user's ingredients are unknown; label typical quantities as a suggested version."),
+            ("nutrition", "Estimate nutrition", "Estimate calories, protein, carbohydrates, total fat, saturated fat, fibre and sodium for the whole recipe and per serving. Show assumptions and calculation limitations. If ingredient quantities are missing, do not invent a numerical estimate; instead list the exact quantities needed."),
+            ("low_oil", "Traditional low-oil version", "Create a practical lower-oil adaptation that preserves the dish's identity and flavour. Explain each change, quantities, cooking steps, the selected tradition's rationale and modern nutrition considerations. Do not imply the adaptation treats or prevents disease."),
+        ]
+        for col, (task_key, label, instruction) in zip(followups, followup_options):
+            with col:
+                if st.button(label, use_container_width=True, key=f"followup_{task_key}"):
+                    saved_data = dict(st.session_state.get("last_data", {}))
+                    saved_data["followup_task"] = instruction
+                    provider = st.session_state.get("last_provider", "OpenAI")
+                    follow_key = secret("OPENAI_API_KEY") if provider == "OpenAI" else (secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY"))
+                    if not follow_key:
+                        st.error("The configured AI API key is missing from Streamlit Secrets.")
+                    else:
+                        with st.spinner(f"Preparing {label.lower()}..."):
+                            try:
+                                result = generate_report(saved_data, st.session_state.get("last_sources", []), provider, follow_key, st.session_state.get("last_model", "gpt-5.4-mini"))
+                                st.session_state["followup_result"] = result
+                                st.session_state["followup_title"] = label
+                                st.session_state["followup_key"] = task_key
+                            except Exception as exc:
+                                st.error(f"Could not create this item: {exc}")
+        if st.session_state.get("followup_result"):
+            st.markdown("---")
+            st.subheader(st.session_state.get("followup_title", "Recipe follow-up"))
+            st.markdown(st.session_state["followup_result"])
+            st.download_button("Download this result (.md)", st.session_state["followup_result"], file_name=f"recipe-{st.session_state.get('followup_key','followup')}.md", mime="text/markdown", key="download_followup_result")
+
         with st.expander("Discovered source records"):
             for item in st.session_state.get("last_sources", []):
                 st.markdown(f"**{item['title']}** ({item.get('year') or 'date not listed'})  \n{item.get('authors','')} · {item.get('journal','')} · {item.get('kind','')}")

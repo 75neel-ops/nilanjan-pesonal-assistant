@@ -8,6 +8,7 @@ import requests
 import streamlit as st
 from google import genai
 from google.genai import types
+from openai import OpenAI
 
 APP_NAME = "Traditional Kitchen Intelligence"
 APP_SUBTITLE = "Ancient Food Wisdom Meets Modern Nutrition"
@@ -180,11 +181,16 @@ REPORT STRUCTURE:
 12. Further research questions and evidence gaps
 """
 
-def generate_report(data: dict, sources: list[dict], api_key: str, model: str) -> str:
+def generate_report(data: dict, sources: list[dict], provider: str, api_key: str, model: str) -> str:
+    prompt = make_prompt(data, sources)
+    if provider == "OpenAI":
+        client = OpenAI(api_key=api_key)
+        response = client.responses.create(model=model, input=prompt)
+        return response.output_text or "The model returned an empty report. Please try again."
     client = genai.Client(api_key=api_key)
     response = client.models.generate_content(
         model=model,
-        contents=make_prompt(data, sources),
+        contents=prompt,
         config=types.GenerateContentConfig(temperature=0.35),
     )
     return response.text or "The model returned an empty report. Please try again."
@@ -231,12 +237,18 @@ if page == "Recipe Transformation":
         if not dish.strip():
             st.error("Please enter the dish name. Ingredients are optional.")
         else:
-            api_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
-            if not api_key:
-                st.error("AI key not configured. Add GEMINI_API_KEY to Streamlit Secrets before generating a report.")
-                st.info('In Streamlit: open your app dashboard → Settings → Secrets, then add:\n\nGEMINI_API_KEY = "your_key_here"')
-            else:
+            openai_key = secret("OPENAI_API_KEY")
+            gemini_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
+            if openai_key:
+                provider, api_key = "OpenAI", openai_key
+                model = secret("OPENAI_MODEL") or "gpt-5.5"
+            elif gemini_key:
+                provider, api_key = "Gemini", gemini_key
                 model = secret("GEMINI_MODEL") or "gemini-2.5-flash"
+            else:
+                st.error("AI key not configured. Add OPENAI_API_KEY or GEMINI_API_KEY to Streamlit Secrets.")
+                st.info('Recommended OpenAI setup in Streamlit → App → Settings → Secrets:\n\nOPENAI_API_KEY = "your_openai_key_here"\nOPENAI_MODEL = "gpt-5.5"')
+                st.stop()
                 data = {
                     "dish": dish, "cuisine": cuisine, "ingredients": ingredients,
                     "method": method, "servings": serving, "goals": goals,
@@ -248,10 +260,12 @@ if page == "Recipe Transformation":
                     sources = discover_sources(query)
                 with st.spinner("Preparing your historical, comparative and culinary report..."):
                     try:
-                        report = generate_report(data, sources, api_key, model)
+                        report = generate_report(data, sources, provider, api_key, model)
                         st.session_state["last_report"] = report
                         st.session_state["last_sources"] = sources
                         st.session_state["last_dish"] = dish
+                        st.session_state["last_provider"] = provider
+                        st.session_state["last_model"] = model
                     except Exception as exc:
                         st.error(f"Report generation failed: {exc}")
                         st.stop()
@@ -259,6 +273,7 @@ if page == "Recipe Transformation":
     if st.session_state.get("last_report"):
         st.divider()
         st.subheader(f"Research report: {st.session_state.get('last_dish','Your recipe')}")
+        st.caption(f"Generated with {st.session_state.get('last_provider','AI')} · {st.session_state.get('last_model','')}")
         st.warning("Research integrity note: source discovery records are not the same as verified full-text reading. Confirm historical details against the linked original sources.")
         st.markdown(st.session_state["last_report"])
         st.download_button("Download report (.md)", st.session_state["last_report"], file_name="traditional-kitchen-research.md", mime="text/markdown")

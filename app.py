@@ -249,13 +249,13 @@ if page == "Recipe Transformation":
             gemini_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
             if openai_key:
                 provider, api_key = "OpenAI", openai_key
-                model = secret("OPENAI_MODEL") or "gpt-6-luna"
+                model = secret("OPENAI_MODEL") or "gpt-5.4-mini"
             elif gemini_key:
                 provider, api_key = "Gemini", gemini_key
                 model = secret("GEMINI_MODEL") or "gemini-2.5-flash"
             else:
                 st.error("AI key not configured. Add OPENAI_API_KEY or GEMINI_API_KEY to Streamlit Secrets.")
-                st.info('Recommended OpenAI setup in Streamlit → App → Settings → Secrets:\n\nOPENAI_API_KEY = "your_openai_key_here"\nOPENAI_MODEL = "gpt-6-luna"')
+                st.info('Recommended OpenAI setup in Streamlit → App → Settings → Secrets:\n\nOPENAI_API_KEY = "your_openai_key_here"\nOPENAI_MODEL = "gpt-5.4-mini"')
                 st.stop()
 
             data = {
@@ -277,7 +277,7 @@ if page == "Recipe Transformation":
                     st.session_state["last_model"] = model
                 except Exception as exc:
                     st.error(f"Report generation failed: {exc}")
-                    st.exception(exc)
+                    st.error("Please check that the selected model is enabled for your API account and try again. Technical detail: " + str(exc))
 
     if st.session_state.get("last_report"):
         st.divider()

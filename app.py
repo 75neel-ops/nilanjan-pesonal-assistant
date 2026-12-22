@@ -814,10 +814,13 @@ elif page == "Dish Stories & Cultural Folklore":
                 st.error("AI key not configured. Add OPENAI_API_KEY or GEMINI_API_KEY to Streamlit Secrets.")
                 st.stop()
 
+            # Store submitted values under result-state keys. Do not assign to the
+            # widget keys used by the selectboxes above; Streamlit forbids that
+            # after those widgets have been instantiated in the current run.
             st.session_state["dish_stories_subject"] = story_subject
             st.session_state["dish_stories_scope"] = story_scope
-            st.session_state["dish_stories_depth"] = story_depth
-            st.session_state["dish_stories_language"] = story_language
+            st.session_state["dish_stories_selected_depth"] = story_depth
+            st.session_state["dish_stories_selected_language"] = story_language
             with st.spinner("Searching scholarly works, books, digitised archives and international news records across story themes..."):
                 sources = discover_dish_story_sources(story_subject)
             st.session_state["dish_stories_sources"] = sources
@@ -837,10 +840,10 @@ elif page == "Dish Stories & Cultural Folklore":
         st.divider()
         st.subheader(f"Stories surrounding {st.session_state.get('dish_stories_subject', 'this dish')}")
         st.caption(
-            f"{st.session_state.get('dish_stories_depth', 'Deep Cultural Research')} · "
+            f"{st.session_state.get('dish_stories_selected_depth', 'Deep Cultural Research')} · "
             f"{st.session_state.get('dish_stories_provider', 'AI')} · "
             f"{st.session_state.get('dish_stories_model', '')} · "
-            f"{st.session_state.get('dish_stories_language', 'English')}"
+            f"{st.session_state.get('dish_stories_selected_language', 'English')}"
         )
         st.warning(
             "Research integrity: documented events, reported anecdotes, folklore, beliefs and disputed claims are labelled separately. "

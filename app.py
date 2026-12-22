@@ -203,6 +203,128 @@ def discover_food_history_sources(subject: str) -> list[dict]:
     return list(unique.values())[:45]
 
 
+
+
+def discover_dish_story_sources(subject: str) -> list[dict]:
+    """Search several independent scholarly, book, archive and news catalogues."""
+    themes = [
+        "folklore legends myths oral traditions",
+        "rituals festivals religious traditions food customs",
+        "superstitions beliefs taboos omens",
+        "chef interview personal story signature dish",
+        "historical anecdote famous meal royal kitchen",
+        "family memories migration foodways anthropology",
+        "jokes humour sayings proverbs",
+        "misconceptions myths origin claims",
+        "literature travel writing cultural memory",
+        "international variations similar dishes cultural exchange",
+    ]
+    queries = [f'"{subject}" {theme}' for theme in themes]
+    gathered = []
+    searchers = (search_openalex, search_crossref, search_books, search_archive, search_food_news)
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        futures = []
+        for query in queries:
+            for fn in searchers:
+                futures.append(pool.submit(fn, query, 4))
+        for future in as_completed(futures, timeout=35):
+            try:
+                gathered.extend(future.result())
+            except Exception:
+                continue
+    unique = {}
+    for item in gathered:
+        title = re.sub(r"\W+", "", item.get("title", "").lower())
+        url = item.get("url", "")
+        key = title or url
+        if key and key not in unique:
+            unique[key] = item
+    return list(unique.values())[:70]
+
+
+def generate_dish_stories_article(subject: str, scope: str, depth: str, language: str,
+                                  sources: list[dict], provider: str, api_key: str, model: str) -> str:
+    if "বাংলা" in language or "Bengali" in language:
+        language_rule = "Write the complete article in fluent, natural Bengali using Bengali script. Keep original titles, names and quotations in their original language when needed, with Bengali explanation."
+    else:
+        language_rule = "Write the complete article in English."
+
+    depth_rule = {
+        "Quick Discovery": "Write a focused but genuinely researched overview. Cover the strongest available stories across the relevant categories.",
+        "Standard Research": "Write a substantial, detailed, chapter-based cultural feature with broad international coverage.",
+        "Deep Cultural Research": "Write an extensive, book-chapter-quality investigation. Explore all relevant categories in depth, compare countries and communities, explain disagreements, and do not impose a fixed word limit. Length must follow the evidence and subject, not an arbitrary cap.",
+    }.get(depth, "Write a substantial, detailed, chapter-based cultural feature.")
+
+    prompt = f"""
+You are a food historian, culinary anthropologist, folklorist, oral-history researcher, journalist and cultural historian.
+Investigate the stories and human experiences connected with this dish: {subject}
+Additional scope, region or angle: {scope or "Worldwide; investigate relevant cultures and countries without assuming a single origin."}
+Research depth: {depth}
+{depth_rule}
+{language_rule}
+
+PURPOSE
+Create a compelling, readable, richly descriptive article about what people around the world have told, believed, remembered, celebrated, joked about and experienced through this dish. This is NOT a recipe article and NOT merely a chronology of the dish's origin.
+
+RESEARCH DIMENSIONS — investigate every relevant dimension:
+1. Historical stories and documented events: memorable meals, royal or court kitchens, wartime food stories, migration, trade, restaurants, public events and unexpected incidents.
+2. Folktales, legends and oral traditions: stories passed between generations, regional myths, origin legends and symbolic narratives.
+3. Chefs' narrations: named chefs' documented interviews, memoirs, cookbooks, public talks, signature interpretations and personal relationships with the dish.
+4. Real-life anecdotes: verifiable incidents involving cooks, diners, restaurants, families, communities or notable people.
+5. Jokes and humour: documented food jokes, comic anecdotes, proverbs, sayings, wordplay and cultural humour. Do not invent a joke and claim it is traditional or famous.
+6. Rituals and ceremonies: weddings, funerals, births, harvests, religious observances, festivals, hospitality and rites of passage.
+7. Superstitions and beliefs: lucky/unlucky associations, taboos, omens, protective beliefs and food-related customs, with the community and region clearly identified.
+8. Misconceptions and myths: popular stories, disputed claims and misunderstandings, assessed against available evidence.
+9. Royal, literary and celebrity connections: documented associations with rulers, writers, artists, performers, public figures and historical personalities.
+10. Family memories and social history: childhood memories, family recipes, intergenerational knowledge, migration, identity, class, labour and community belonging where evidence supports it.
+11. International connections: similar dishes, parallel traditions, cultural borrowing, diaspora adaptations and competing claims. Similarity alone does not prove shared origin.
+12. Strange and extraordinary accounts: unusual customs, competitions, records and remarkable food-related events, only when credible sources support them.
+
+ARTICLE STRUCTURE
+- A compelling title and opening scene or narrative.
+- Explain why this dish has become culturally meaningful.
+- The historical backdrop: only as much origin/history as needed to understand the stories.
+- The stories, legends and memories, organised by theme and geography rather than as a disconnected list.
+- Dedicated sections for chefs' voices, rituals, beliefs, humour and misconceptions.
+- A world tour: how different countries and communities have their own stories around this dish.
+- A section titled "What is documented, what is folklore, and what remains uncertain".
+- A concluding reflection on what the dish reveals about human life and culture.
+- An annotated source guide with working links from the supplied records where available.
+- Suggested further research questions where important evidence is missing.
+
+NON-NEGOTIABLE INTEGRITY RULES
+- Never invent historical events, named people, chef quotations, jokes, folktales, rituals, superstitions, dates, places, citations, book contents or URLs.
+- Clearly label each item as one of: documented historical event; reported anecdote; oral tradition/folklore; religious or cultural practice; popular belief/superstition; disputed claim; or unverified story.
+- State the country, region and community for cultural practices. Never imply that an entire country or religion shares one belief when it is regional or limited to a group.
+- Do not present folklore as factual history. Explain who records or transmits it when known.
+- Do not present a chef's paraphrased view as a direct quotation. Use quotation marks only for exact, traceable wording.
+- Do not invent jokes or attribute anonymous humour to a named culture, person or publication.
+- Treat news search results and catalogue entries as discovery leads, not proof that the full article/book has been read. Never pretend to have read a source when only its metadata is supplied.
+- Prefer primary sources, recorded interviews, archival records, original cookbooks, ethnographies, academic research and reputable journalism.
+- If sources disagree, explain the disagreement and identify the evidence on each side.
+- Give a confidence label for significant claims: High (strong primary or multiple independent sources), Moderate (credible but incomplete evidence), Low (single/indirect evidence), or Folklore/Unverified (tradition or story not established as fact).
+- If a category has no reliable evidence, say so plainly. Do not fill gaps with fabricated material.
+- Separate an absence of discovered evidence from proof that a story never existed.
+- Use source links inline where supplied. Never fabricate page numbers or bibliographic details.
+
+STYLE
+Write like an engaging, deeply researched cultural-history book chapter: vivid but responsible, narrative rather than a short Q&A, with context, transitions, comparisons and thoughtful interpretation. Avoid repetitive filler and avoid reducing the whole report to bullet points. There is no fixed word limit in Deep Cultural Research.
+
+DISCOVERY RECORDS (catalogue/search metadata only; not verified full-text reading):
+{json.dumps(sources, ensure_ascii=False, indent=2)}
+"""
+    if provider == "OpenAI":
+        client = OpenAI(api_key=api_key)
+        response = client.responses.create(model=model, input=prompt)
+        return response.output_text or "No article was returned. Please try again."
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=model, contents=prompt,
+        config=types.GenerateContentConfig(temperature=0.35),
+    )
+    return response.text or "No article was returned. Please try again."
+
+
 def generate_food_history_article(subject: str, scope: str, language: str, sources: list[dict], provider: str, api_key: str, model: str) -> str:
     if "বাংলা" in language or "Bengali" in language:
         language_rule = "Write the entire article in fluent, polished Bengali using Bengali script. Preserve original titles, proper names and technical terms where useful, explaining them in Bengali."
@@ -393,6 +515,7 @@ with st.sidebar:
         "Recipe Transformation",
         "What Can I Cook? (Ingredients to Meals)",
         "Food History & Culinary Research",
+        "Dish Stories & Cultural Folklore",
         "Food & Ingredient Research",
         "About this project",
     ])
@@ -641,6 +764,105 @@ elif page == "Food History & Culinary Research":
         with st.expander("Research discovery records"):
             for item in st.session_state.get("food_history_sources", []):
                 st.markdown(f"**{item['title']}** ({item.get('year') or 'date not listed'})  \\n{item.get('authors','')} · {item.get('journal','')} · {item.get('kind','')}")
+                if item.get("url"):
+                    st.markdown(f"[Open record]({item['url']})")
+                st.divider()
+
+elif page == "Dish Stories & Cultural Folklore":
+    st.header("Dish Stories & Cultural Folklore")
+    st.markdown("Explore the legends, jokes, real-life incidents, chef stories, rituals, superstitions and cultural memories connected with a dish across the world.")
+    with st.form("dish_stories_form"):
+        story_subject = st.text_input(
+            "Dish name",
+            placeholder="e.g. Biryani, Ramen, Pizza, Mishti Doi, Paella..."
+        )
+        story_scope = st.text_area(
+            "Region, culture or particular angle (optional)",
+            placeholder="e.g. worldwide, Bengal, wedding rituals, chef stories, folklore, unusual historical incidents...",
+            height=100,
+        )
+        story_depth = st.selectbox(
+            "Research depth",
+            ["Quick Discovery", "Standard Research", "Deep Cultural Research"],
+            index=2,
+            key="dish_stories_depth",
+        )
+        story_language = st.selectbox(
+            "Article language",
+            ["English", "বাংলা (Bengali)"],
+            key="dish_stories_language",
+        )
+        story_submit = st.form_submit_button(
+            "Discover stories and write full article",
+            type="primary",
+            use_container_width=True,
+        )
+
+    if story_submit:
+        if not story_subject.strip():
+            st.error("Please enter a dish name.")
+        else:
+            openai_key = secret("OPENAI_API_KEY")
+            gemini_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
+            if openai_key:
+                provider, api_key = "OpenAI", openai_key
+                model = secret("OPENAI_MODEL") or "gpt-5.4-mini"
+            elif gemini_key:
+                provider, api_key = "Gemini", gemini_key
+                model = secret("GEMINI_MODEL") or "gemini-2.5-flash"
+            else:
+                st.error("AI key not configured. Add OPENAI_API_KEY or GEMINI_API_KEY to Streamlit Secrets.")
+                st.stop()
+
+            st.session_state["dish_stories_subject"] = story_subject
+            st.session_state["dish_stories_scope"] = story_scope
+            st.session_state["dish_stories_depth"] = story_depth
+            st.session_state["dish_stories_language"] = story_language
+            with st.spinner("Searching scholarly works, books, digitised archives and international news records across story themes..."):
+                sources = discover_dish_story_sources(story_subject)
+            st.session_state["dish_stories_sources"] = sources
+            with st.spinner(f"Writing your cultural research article with {provider} ({model})..."):
+                try:
+                    article = generate_dish_stories_article(
+                        story_subject, story_scope, story_depth, story_language,
+                        sources, provider, api_key, model
+                    )
+                    st.session_state["dish_stories_article"] = article
+                    st.session_state["dish_stories_model"] = model
+                    st.session_state["dish_stories_provider"] = provider
+                except Exception as exc:
+                    st.error(f"Story research failed: {exc}")
+
+    if st.session_state.get("dish_stories_article"):
+        st.divider()
+        st.subheader(f"Stories surrounding {st.session_state.get('dish_stories_subject', 'this dish')}")
+        st.caption(
+            f"{st.session_state.get('dish_stories_depth', 'Deep Cultural Research')} · "
+            f"{st.session_state.get('dish_stories_provider', 'AI')} · "
+            f"{st.session_state.get('dish_stories_model', '')} · "
+            f"{st.session_state.get('dish_stories_language', 'English')}"
+        )
+        st.warning(
+            "Research integrity: documented events, reported anecdotes, folklore, beliefs and disputed claims are labelled separately. "
+            "Catalogue records are discovery leads, not proof of full-text reading. Check original sources before treating a story as established fact."
+        )
+        st.markdown(st.session_state["dish_stories_article"])
+        st.download_button(
+            "Download full cultural article (.md)",
+            st.session_state["dish_stories_article"],
+            file_name="dish-stories-cultural-folklore.md",
+            mime="text/markdown",
+            key="download_dish_stories_article",
+        )
+        with st.expander("Research discovery records"):
+            records = st.session_state.get("dish_stories_sources", [])
+            if not records:
+                st.info("No catalogue records were returned for this search. The article should state evidence gaps rather than invent stories.")
+            for item in records:
+                st.markdown(
+                    f"**{item['title']}** ({item.get('year') or 'date not listed'})  \n"
+                    f"{item.get('authors','')} · {item.get('journal','')} · {item.get('kind','')}"
+                )
                 if item.get("url"):
                     st.markdown(f"[Open record]({item['url']})")
                 st.divider()

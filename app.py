@@ -151,6 +151,117 @@ def discover_sources(query: str) -> list[dict]:
             unique[key] = item
     return list(unique.values())[:16]
 
+def search_food_news(query: str, limit: int = 8) -> list[dict]:
+    data = safe_get("https://api.gdeltproject.org/api/v2/doc/doc", {
+        "query": f'"{query}" (food OR cuisine OR culinary OR recipe OR restaurant)',
+        "mode": "ArtList", "format": "json", "maxrecords": limit,
+        "sort": "HybridRel", "timespan": "20y",
+    })
+    results = []
+    for item in data.get("articles", []):
+        url = item.get("url", "")
+        if not url:
+            continue
+        results.append({
+            "title": item.get("title", "News article"),
+            "year": (item.get("seendate") or "")[:4],
+            "authors": item.get("domain", ""),
+            "journal": item.get("sourceCountry", ""),
+            "url": url,
+            "kind": "Newspaper / news discovery record",
+        })
+    return results
+
+
+def discover_food_history_sources(subject: str) -> list[dict]:
+    queries = [
+        f"{subject} history origin culinary history",
+        f"{subject} historical cookbook food culture",
+    ]
+    gathered = []
+    searchers = []
+    for query in queries:
+        searchers.extend([
+            (search_openalex, query),
+            (search_crossref, query),
+            (search_books, query),
+            (search_archive, query),
+            (search_food_news, query),
+        ])
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(fn, query) for fn, query in searchers]
+        for future in as_completed(futures, timeout=18):
+            try:
+                gathered.extend(future.result())
+            except Exception:
+                continue
+    unique = {}
+    for item in gathered:
+        key = re.sub(r"\\W+", "", item.get("title", "").lower())
+        if key and key not in unique:
+            unique[key] = item
+    return list(unique.values())[:45]
+
+
+def generate_food_history_article(subject: str, scope: str, language: str, sources: list[dict], provider: str, api_key: str, model: str) -> str:
+    if "বাংলা" in language or "Bengali" in language:
+        language_rule = "Write the entire article in fluent, polished Bengali using Bengali script. Preserve original titles, proper names and technical terms where useful, explaining them in Bengali."
+    else:
+        language_rule = "Write the entire article in English."
+    prompt = f"""
+You are a multidisciplinary food historian, culinary anthropologist, historian of material culture, archival researcher and food studies scholar.
+Write a deeply researched, substantial, readable article about: {subject}
+Research scope supplied by the user: {scope or "Comprehensive history and cultural study."}
+{language_rule}
+
+LENGTH: There is NO FIXED WORD LIMIT. Do not compress this into a short summary. Write as long as the subject genuinely requires for a thorough, coherent, richly detailed article. Avoid padding and repetition, but do not omit important areas merely to be brief.
+
+CRITICAL RESEARCH INTEGRITY:
+- Never invent a single discoverer, inventor, origin date, first written mention, quotation, royal preference, chef association, religious rule or historical anecdote.
+- Foods usually evolve over time and across communities. If there is no identifiable inventor, explain that and describe the best-supported account of gradual development.
+- Distinguish earliest surviving written evidence from the actual invention/origin; an earlier text may use another name or describe a related preparation, not necessarily the exact modern dish.
+- Distinguish documented evidence, scholarly interpretations, plausible hypotheses, oral traditions, legends and popular claims.
+- The records below are search-discovery metadata, not verified full-text reading. Do not pretend to have opened or read a book/article from its catalogue record. Use source titles as research leads and clearly identify what needs checking in the original.
+- Do not fabricate citations, page numbers, manuscript names, quotations, URLs, dates or bibliographic details. Cite/link only supplied records when relevant and describe their limitations.
+- If evidence is unavailable, say so clearly and explain what kind of source could establish the claim.
+- Be especially careful with claims about famous people liking a dish, named chefs making signature versions, and religious origins.
+
+ARTICLE PLAN (use all relevant sections; combine or omit only when genuinely irrelevant):
+1. Engaging title, short standfirst and a clear introduction.
+2. What the food or cuisine is: definitions, forms and boundaries.
+3. Origin and historical development: regions, periods, trade, migration, environment and social context.
+4. Who discovered, invented or first documented it? Explain whether a single creator is knowable, and distinguish invention from earliest evidence.
+5. Earliest textual and material evidence: oldest known texts, manuscripts, cookbooks, travel accounts, court records, dictionaries, inscriptions or archaeological evidence; discuss alternative names and uncertainty.
+6. Etymology and naming: meaning, language roots, earliest known names, regional names, spelling variants and why names changed.
+7. Ingredients and technique: historical ingredients, local ecology, substitutions, cooking technology and how recipes changed.
+8. Regional varieties: names, distinctive ingredients, techniques, textures, serving customs and identity in different regions.
+9. Similar foods in other countries: genuine similarities, differences, possible contact or independent development; do not assume common origin from resemblance alone.
+10. Religious, ritual and cultural connections: festivals, fasting, feasting, community identity, caste/class/gender or courtly contexts where evidence supports discussion; avoid generalisations.
+11. Literature, stories and popular memory: novels, poems, folklore, travel writing, films, songs and documented anecdotes. Do not invent quotations.
+12. Historical personalities: rulers, writers, artists, travellers or other notable people associated with the food, only where reliable documentation exists.
+13. Chefs and modern culinary signatures: named chefs, restaurants, cookbooks and contemporary reinterpretations, with dates and evidence where possible.
+14. Modern evolution: industrialisation, migration, restaurant culture, globalisation, health trends, vegetarian/vegan adaptations and contemporary forms.
+15. Culinary and social significance today, contested origin narratives and what remains uncertain.
+16. A concluding synthesis.
+17. Further research questions and a carefully annotated source guide.
+
+Write in the style of a well-researched popular academic book chapter: connected narrative, detailed context, examples, clear distinctions, and no bullet-only shortcut. Tables may help for regional names or chronology, but explain them in prose too.
+
+DISCOVERY RECORDS (metadata only; not proof of full-text contents):
+{json.dumps(sources, ensure_ascii=False, indent=2)}
+"""
+    if provider == "OpenAI":
+        client = OpenAI(api_key=api_key)
+        response = client.responses.create(model=model, input=prompt)
+        return response.output_text or "No article was returned. Please try again."
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=model, contents=prompt,
+        config=types.GenerateContentConfig(temperature=0.35),
+    )
+    return response.text or "No article was returned. Please try again."
+
+
 def generate_meal_ideas(ingredients: str, meal_type: str, extra_preferences: str, language: str, provider: str, api_key: str, model: str) -> str:
     if "বাংলা" in language or "Bengali" in language:
         language_instruction = "Write the entire answer in clear, natural Bengali using Bengali script. Keep recipe names in common English only when useful."
@@ -281,6 +392,7 @@ with st.sidebar:
     page = st.radio("Workspace", [
         "Recipe Transformation",
         "What Can I Cook? (Ingredients to Meals)",
+        "Food History & Culinary Research",
         "Food & Ingredient Research",
         "About this project",
     ])
@@ -471,6 +583,67 @@ elif page == "What Can I Cook? (Ingredients to Meals)":
                 st.caption(video["channel"])
         if not yt_key:
             st.caption("These are targeted YouTube search links. Add YOUTUBE_API_KEY in Streamlit Secrets if you want the app to retrieve specific video results.")
+
+elif page == "Food History & Culinary Research":
+    st.header("Food History & Culinary Research")
+    st.caption("Enter a dish, ingredient or cuisine. The app will build a long-form historical and cultural article, with no fixed word limit.")
+    with st.form("food_history_form"):
+        subject = st.text_input("Food, dish or cuisine", placeholder="e.g. Biryani, Shami Kebab, Bengali cuisine, sourdough bread...")
+        scope = st.text_area(
+            "Any particular angle? (optional)",
+            placeholder="e.g. focus on Bengal, earliest written references, religious festivals, regional names, international comparisons...",
+            height=100,
+        )
+        hist_language = st.selectbox("Article language", ["English", "বাংলা (Bengali)"], key="food_history_language")
+        research_button = st.form_submit_button("Research and write full article", type="primary", use_container_width=True)
+
+    if research_button:
+        if not subject.strip():
+            st.error("Please enter a food, dish or cuisine name.")
+        else:
+            openai_key = secret("OPENAI_API_KEY")
+            gemini_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
+            if openai_key:
+                provider, api_key = "OpenAI", openai_key
+                model = secret("OPENAI_MODEL") or "gpt-5.4-mini"
+            elif gemini_key:
+                provider, api_key = "Gemini", gemini_key
+                model = secret("GEMINI_MODEL") or "gemini-2.5-flash"
+            else:
+                st.error("AI key not configured. Add OPENAI_API_KEY or GEMINI_API_KEY to Streamlit Secrets.")
+                st.stop()
+            with st.spinner("Searching scholarly works, books, digitised archives and newspaper records..."):
+                sources = discover_food_history_sources(subject)
+            st.session_state["food_history_sources"] = sources
+            st.session_state["food_history_subject"] = subject
+            with st.spinner(f"Writing the full historical article with {provider} ({model})..."):
+                try:
+                    article = generate_food_history_article(subject, scope, hist_language, sources, provider, api_key, model)
+                    st.session_state["food_history_article"] = article
+                    st.session_state["food_history_language"] = hist_language
+                    st.session_state["food_history_model"] = model
+                except Exception as exc:
+                    st.error(f"Article generation failed: {exc}")
+
+    if st.session_state.get("food_history_article"):
+        st.divider()
+        st.subheader(st.session_state.get("food_history_subject", "Food history article"))
+        st.caption(f"Generated with {st.session_state.get('food_history_model', 'AI')} · {st.session_state.get('food_history_language', 'English')}")
+        st.warning("Research note: catalogue and search records are discovery leads, not proof of full-text reading. Historical claims, earliest mentions and personal anecdotes must be checked against the original sources.")
+        st.markdown(st.session_state["food_history_article"])
+        st.download_button(
+            "Download full article (.md)",
+            st.session_state["food_history_article"],
+            file_name="food-history-research-article.md",
+            mime="text/markdown",
+            key="download_food_history_article",
+        )
+        with st.expander("Research discovery records"):
+            for item in st.session_state.get("food_history_sources", []):
+                st.markdown(f"**{item['title']}** ({item.get('year') or 'date not listed'})  \\n{item.get('authors','')} · {item.get('journal','')} · {item.get('kind','')}")
+                if item.get("url"):
+                    st.markdown(f"[Open record]({item['url']})")
+                st.divider()
 
 elif page == "Food & Ingredient Research":
     st.header("Food and ingredient research")

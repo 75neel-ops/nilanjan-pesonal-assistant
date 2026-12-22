@@ -1,6 +1,7 @@
 import os
 import json
 import re
+from urllib.parse import quote_plus
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from typing import Any
@@ -150,6 +151,65 @@ def discover_sources(query: str) -> list[dict]:
             unique[key] = item
     return list(unique.values())[:16]
 
+def generate_meal_ideas(ingredients: str, meal_type: str, extra_preferences: str, language: str, provider: str, api_key: str, model: str) -> str:
+    if "বাংলা" in language or "Bengali" in language:
+        language_instruction = "Write the entire answer in clear, natural Bengali using Bengali script. Keep recipe names in common English only when useful."
+    else:
+        language_instruction = "Write the entire answer in English."
+    prompt = f"""
+You are a practical everyday cooking assistant. Suggest exactly 4 realistic dishes the user can make mainly with the ingredients they already have.
+Meal occasion: {meal_type}
+Ingredients available: {ingredients}
+Extra preferences: {extra_preferences or "None"}
+{language_instruction}
+
+Keep this SIMPLE. Do not include history, Ayurveda, medicinal claims, long explanations, nutrition essays or background.
+For each of the 4 ideas provide:
+- Dish name
+- Which available ingredients it uses
+- Only the additional ingredients needed, clearly marked OPTIONAL or REQUIRED
+- 3 to 5 short cooking steps
+- Approximate preparation/cooking time
+Prioritise recipes that use the available ingredients. Do not assume the user has ingredients they did not list. Offer sensible optional additions only, and clearly separate them from essentials. Avoid recommending an ingredient that conflicts with the user's stated restrictions.
+End with one short note asking them to tell you which dish they want to cook if they want a full recipe.
+"""
+    if provider == "OpenAI":
+        client = OpenAI(api_key=api_key)
+        response = client.responses.create(model=model, input=prompt)
+        return response.output_text or "No suggestions were returned. Please try again."
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=model, contents=prompt,
+        config=types.GenerateContentConfig(temperature=0.45),
+    )
+    return response.text or "No suggestions were returned. Please try again."
+
+
+def search_youtube_videos(query: str, api_key: str = "") -> list[dict]:
+    if api_key:
+        data = safe_get("https://www.googleapis.com/youtube/v3/search", {
+            "part": "snippet", "q": query, "type": "video",
+            "maxResults": 3, "key": api_key,
+        })
+        videos = []
+        for item in data.get("items", []):
+            video_id = item.get("id", {}).get("videoId")
+            snippet = item.get("snippet", {})
+            if video_id:
+                videos.append({
+                    "title": snippet.get("title", "YouTube recipe"),
+                    "url": f"https://www.youtube.com/watch?v={video_id}",
+                    "channel": snippet.get("channelTitle", ""),
+                })
+        if videos:
+            return videos
+    return [{
+        "title": f"Search YouTube for {query}",
+        "url": f"https://www.youtube.com/results?search_query={quote_plus(query)}",
+        "channel": "YouTube search",
+    }]
+
+
 def make_prompt(data: dict, sources: list[dict]) -> str:
     selected_language = data.get("language", "English")
     if "বাংলা" in selected_language or "Bengali" in selected_language:
@@ -220,6 +280,7 @@ with st.sidebar:
     st.caption("A research-led companion for everyday cooking.")
     page = st.radio("Workspace", [
         "Recipe Transformation",
+        "What Can I Cook? (Ingredients to Meals)",
         "Food & Ingredient Research",
         "About this project",
     ])
@@ -339,6 +400,77 @@ if page == "Recipe Transformation":
                 if item.get("url"):
                     st.markdown(f"[Open record]({item['url']})")
                 st.divider()
+
+elif page == "What Can I Cook? (Ingredients to Meals)":
+    st.header("What can I cook with what I have?")
+    st.caption("List the ingredients in your kitchen and choose a meal. Get simple ideas, a few optional additions and YouTube recipe links—without long research or history.")
+    with st.form("ingredient_to_meal_form"):
+        available = st.text_area(
+            "What ingredients do you have?",
+            height=140,
+            placeholder="e.g. potatoes, eggs, onion, tomato, green chilli, rice, leftover chicken..."
+        )
+        meal_type = st.selectbox(
+            "What would you like to make?",
+            ["Breakfast", "Snacks", "Lunch", "Dinner", "Dessert", "Any meal"]
+        )
+        preferences = st.text_input(
+            "Any preference? (optional)",
+            placeholder="e.g. Bengali style, vegetarian, quick, less oil, no onion..."
+        )
+        default_language = st.session_state.get("last_data", {}).get("language", "English")
+        meal_language = st.selectbox(
+            "Suggestion language",
+            ["English", "বাংলা (Bengali)"],
+            index=1 if "বাংলা" in default_language else 0,
+            key="meal_suggestion_language"
+        )
+        suggest = st.form_submit_button("Suggest dishes", type="primary", use_container_width=True)
+
+    if suggest:
+        if not available.strip():
+            st.error("Please list at least one ingredient you have.")
+        else:
+            openai_key = secret("OPENAI_API_KEY")
+            gemini_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
+            if openai_key:
+                provider, api_key = "OpenAI", openai_key
+                model = secret("OPENAI_MODEL") or "gpt-5.4-mini"
+            elif gemini_key:
+                provider, api_key = "Gemini", gemini_key
+                model = secret("GEMINI_MODEL") or "gemini-2.5-flash"
+            else:
+                st.error("AI key not configured. Add OPENAI_API_KEY or GEMINI_API_KEY to Streamlit Secrets.")
+                st.stop()
+            with st.spinner("Finding simple meal ideas..."):
+                try:
+                    ideas = generate_meal_ideas(available, meal_type, preferences, meal_language, provider, api_key, model)
+                    st.session_state["meal_ideas"] = ideas
+                    st.session_state["meal_ingredients"] = available
+                    st.session_state["meal_type"] = meal_type
+                    st.session_state["meal_language"] = meal_language
+                except Exception as exc:
+                    st.error(f"Could not generate suggestions: {exc}")
+
+    if st.session_state.get("meal_ideas"):
+        st.subheader(f"Meal ideas for {st.session_state.get('meal_type', 'your meal').lower()}")
+        st.markdown(st.session_state["meal_ideas"])
+        st.divider()
+        st.markdown("**YouTube recipe videos**")
+        # Offer video search links for the suggested dishes. A YouTube Data API key
+        # enables direct video results; otherwise this opens a targeted YouTube search.
+        yt_key = secret("YOUTUBE_API_KEY")
+        base_query = st.session_state.get("meal_ingredients", "")
+        if yt_key:
+            videos = search_youtube_videos(f"{st.session_state.get('meal_type','')} recipe using {base_query}", yt_key)
+        else:
+            videos = search_youtube_videos(f"{st.session_state.get('meal_type','')} recipes using {base_query}")
+        for video in videos:
+            st.markdown(f"[{video['title']}]({video['url']})")
+            if video.get("channel") and video["channel"] != "YouTube search":
+                st.caption(video["channel"])
+        if not yt_key:
+            st.caption("These are targeted YouTube search links. Add YOUTUBE_API_KEY in Streamlit Secrets if you want the app to retrieve specific video results.")
 
 elif page == "Food & Ingredient Research":
     st.header("Food and ingredient research")
